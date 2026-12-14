@@ -1,4 +1,7 @@
 
+#include <algorithm>
+#include <limits>
+
 #include "points.cpp"
 
 using namespace std;
@@ -8,99 +11,141 @@ struct Circle {
 	double radius;
 };
 
+bool isPointOutsideCircle(const Point& point, const Circle& circle) {
+    const double distance = hypot(point.x - circle.center.x, point.y - circle.center.y);
+    // Small tolerance avoids treating boundary points as outside due to rounding.
+    return distance > circle.radius + 1e-12 * max(1.0, circle.radius);
+}
 
+
+// Finds the smallest circle that contains all `points` and has both
+// `knownPoint1` and `knownPoint2` on its boundary.
+//
+// Any such circle has its center on the perpendicular bisector of the segment
+// joining the two known points:
+//
+//     center(t) = midpoint + t * normal,   radius(t) = sqrt(halfLength^2 + t^2)
+//
+// where `normal` is a unit vector perpendicular to the segment. For a point
+// written as q = midpoint + along * direction + across * normal, the condition
+// |q - center(t)|^2 <= radius(t)^2 simplifies to:
+//
+//     along^2 + across^2 - halfLength^2 <= 2 * across * t
+//
+// This gives a lower bound on t when across > 0 and an upper bound on t when
+// across < 0 (points with across == 0 do not constrain t). 
+// The smallest radius corresponds to the feasible t with the smallest absolute value.
 void twoKnownPointsAlgorithm(const vector<Point>& points, Circle& circle, const Point& knownPoint1, const Point& knownPoint2) {
-    // Find the bisector of the line segment connecting the two known points
-    double midX = (knownPoint1.x + knownPoint2.x) / 2.0;
-    double midY = (knownPoint1.y + knownPoint2.y) / 2.0;
-    double dx = knownPoint2.x - knownPoint1.x;
-    double dy = knownPoint2.y - knownPoint1.y;
-    double length = hypot(dx, dy);
-    
-    // Find the leftmost point below and above the bisector to determine the circle's center
-    // Use the perpendicular direction (-dy, dx) as the bisector's positive
-    // direction; the leftmost center is the one with the smallest projection.
-    const double ux = dx / length, uy = dy / length; // Unit vector along the line segment
-    const double nx = -uy, ny = ux; // Unit vector perpendicular to the line segment
+    // Midpoint of the two known boundary points.
+    const double midX = (knownPoint1.x + knownPoint2.x) / 2.0;
+    const double midY = (knownPoint1.y + knownPoint2.y) / 2.0;
+
+    // Vector and length of the segment between the known points.
+    const double dx = knownPoint2.x - knownPoint1.x;
+    const double dy = knownPoint2.y - knownPoint1.y;
+    const double length = hypot(dx, dy);
+
+    // Shouldn't happen: both known points coincide, so the circle has zero radius.
+    if (length == 0.0) {
+        circle.center = knownPoint1;
+        circle.radius = 0.0;
+        return;
+    }
+
+    // Unit vector along the segment and unit vector perpendicular to it.
+    const double ux = dx / length, uy = dy / length; // Unit vector along the segment.
+    const double nx = -uy, ny = ux; // unit vector along the bisector (perpendicular to the segment).
     const double halfLength = length / 2.0;
 
-    const Point* pntL = nullptr; // Below the bisector, on knownPoint2's side.
-    const Point* pntR = nullptr; // Above the bisector, on knownPoint1's side.
-    double leftmostBelow = numeric_limits<double>::infinity();
-    double leftmostAbove = numeric_limits<double>::infinity();
+    // Feasible values of t form an interval [lowerBound, upperBound].
+    double lowerBound = -numeric_limits<double>::infinity();
+    double upperBound = numeric_limits<double>::infinity();
 
     for (const Point& point : points) {
-        // relative coordinates of the point with respect to the midpoint of the known points
-        const double relX = point.x - midX; 
+        // Express the point relative to the midpoint in the (direction, normal)
+        // coordinate system.
+        const double relX = point.x - midX;
         const double relY = point.y - midY;
-        // Project the relative coordinates onto the bisector and its perpendicular direction
         const double along = relX * ux + relY * uy;
         const double across = relX * nx + relY * ny;
-        if (across == 0.0) {
-            continue; // Colinear points cannot define a unique center with the pair.
+
+        const double scale = max(length, hypot(relX, relY));
+        if (abs(across) <= 1e-12 * scale) { // zero within tolerance
+            continue; // collinear points do not constrain the circle.
         }
 
-        const double centerOffset =
+        // Solve the containment inequality for t.
+        const double bound =
             (along * along + across * across - halfLength * halfLength) /
             (2.0 * across);
 
-        if (along > 0.0 && centerOffset < leftmostBelow) {
-            leftmostBelow = centerOffset;
-            pntL = &point;
-        } else if (along < 0.0 && centerOffset < leftmostAbove) {
-            leftmostAbove = centerOffset;
-            pntR = &point;
+        // Positive side imposes a lower bound; negative side an upper bound.
+        if (across > 0.0) {
+            lowerBound = max(lowerBound, bound);
+        } else {
+            upperBound = min(upperBound, bound);
         }
     }
 
-    //TODO: decide which circle is the smallest enclosing circle C(kp1, kp2, pntL) or C(kp1, kp2, pntR) or C(kp1, kp2) 
+    // The feasible interval should not be empty, since the known points are on the boundary.
+    double offset = 0.0;
+    if (lowerBound > 0.0) {
+        offset = lowerBound;
+    } else if (upperBound < 0.0) {
+        offset = upperBound;
+    }
+
+    // Center and radius of the resulting circle.
+    circle.center.x = midX + offset * nx;
+    circle.center.y = midY + offset * ny;
+    circle.radius = hypot(halfLength, offset);
 }
 
+// Finds the smallest circle that contains all `points` and has `knownPoint` on its boundary.
 void oneKnownPointAlgorithm(const vector<Point>& points, Circle& circle, const Point& knownPoint) {
 	if (points.empty()) {
 		return;
 	}
 
+	// Start with the circle having knownPoint and the first point as a diameter.
 	const Point& point = points[0];
 	circle.center.x = (knownPoint.x + point.x) / 2.0;
 	circle.center.y = (knownPoint.y + point.y) / 2.0;
 	circle.radius = hypot(point.x - knownPoint.x, point.y - knownPoint.y) / 2.0;
 
-    vector<Point> subsetpoints = {knownPoint, point};
-    for (const Point& p : points) {
+    // Only points processed so far may constrain the next two-point circle.
+    vector<Point> processedPoints = {point};
+    for (size_t i = 1; i < points.size(); ++i) {
+        const Point& p = points[i];
         if (isPointOutsideCircle(p, circle)) {
-            // If the point is outside the circle,p must be on the boundary of the new circle. 
-            // Use the two known points algorithm to find the new circle.
-            twoKnownPointsAlgorithm(points, circle, knownPoint, p);
+            // p must be on the boundary of the new circle; use the two known
+            // points algorithm restricted to the prefix processed so far.
+            twoKnownPointsAlgorithm(processedPoints, circle, knownPoint, p);
         }
         // Else, the point is inside the circle, and we can continue checking the next point.
-        subsetpoints.push_back(p);
+        processedPoints.push_back(p);
     }
 }
 
+// Finds the smallest circle that contains all `points`.
 void smallestEnclosingCircle(const vector<Point>& points, Circle& circle) {
     if (points.empty()) {
         return;
     }
 
-    // Start with the first points as the known points.
-    Point knownPoint = points[0], knownPoint2 = points[1];
-    circle.center.x = (knownPoint.x + knownPoint2.x) / 2.0;
-    circle.center.y = (knownPoint.y + knownPoint2.y) / 2.0;
-    circle.radius = hypot(knownPoint.x - knownPoint2.x, knownPoint.y - knownPoint2.y) / 2.0;  
+    // Start with a zero-radius circle at the first point and grow it as needed.
+    circle.center = points[0];
+    circle.radius = 0.0;
 
-    vector<Point> subsetpoints = {knownPoint, knownPoint2};
-    for (const Point& p : points) {
+    vector<Point> processedPoints = {points[0]};
+    for (size_t i = 1; i < points.size(); ++i) {
+        const Point& p = points[i];
         if (isPointOutsideCircle(p, circle)) {
-            // If the point is outside the current circle, we need to find a new circle.
-            oneKnownPointAlgorithm(subsetpoints, circle, p);
+            // If the point is outside the current circle, it must be on the
+            // boundary of the new circle for the processed prefix.
+            oneKnownPointAlgorithm(processedPoints, circle, p);
         }
         // Else, the point is inside the circle, and we can continue checking the next point.
-        subsetpoints.push_back(p);
+        processedPoints.push_back(p);
     }
-}
-
-bool isPointOutsideCircle(const Point& point, const Circle& circle) {
-    double distance = hypot(point.x - circle.center.x, point.y - circle.center.y);
-    return distance > circle.radius;
 }
