@@ -7,18 +7,22 @@
 int main(int argc, char** argv) {
 	constexpr int minCoordinate = -10;
 	constexpr int maxCoordinate = 10;
-	// Three tight clusters of five points each, plus three scattered outliers.
-	const std::list<Point> points =
-		generateClusteredPoints(5, 8, 1.5, 10, -10.0, 10.0);
+
+	const auto generatePoints = [minCoordinate, maxCoordinate] {
+		// Clusters of points plus scattered outliers.
+		const std::list<Point> generated =
+			generateClusteredPoints(3, 5, 1.5, 5, minCoordinate, maxCoordinate);
+		return std::vector<Point>(generated.begin(), generated.end());
+	};
+	const std::vector<Point> points = generatePoints();
 
 	std::vector<Point> processingOrder;
 	std::vector<CircleStep> steps;
 	Circle circle = {{0.0, 0.0}, 0.0};
-	smallestEnclosingCircle(std::vector<Point>(points.begin(), points.end()), circle,
-							&processingOrder, &steps);
+	smallestEnclosingCircle(points, circle, &processingOrder, &steps);
 
 	QApplication app(argc, argv);
-	PlaneWidget widget(processingOrder, steps, circle);
+	PlaneWidget widget(processingOrder, steps, circle, generatePoints);
 	widget.resize(800, 800);
 	widget.show();
 	return app.exec();

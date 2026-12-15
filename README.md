@@ -45,6 +45,7 @@ g++ -std=c++17 main.cpp -o facility $(pkg-config --cflags --libs Qt6Widgets)
 | Play / pause animation | `Space` |
 | Step forward / back | `→` / `←` |
 | Restart animation | `R` |
+| New random points + rerun algorithm | `N` |
 | Pan | Left-drag |
 | Zoom (around cursor) | Mouse wheel |
 | Reset view | `Home` or double-click |

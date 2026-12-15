@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -22,11 +23,13 @@ class PlaneWidget : public QWidget {
 public:
     PlaneWidget(std::vector<Point> pointsInProcessingOrder,
                 std::vector<CircleStep> steps, const Circle& finalCircle,
+                std::function<std::vector<Point>()> pointGenerator = nullptr,
                 QWidget* parent = nullptr)
         : QWidget(parent),
           points_(std::move(pointsInProcessingOrder)),
           steps_(std::move(steps)),
-          finalCircle_(finalCircle) {
+          finalCircle_(finalCircle),
+          pointGenerator_(std::move(pointGenerator)) {
         setWindowTitle("Smallest enclosing circle");
         setMinimumSize(400, 400);
         setFocusPolicy(Qt::StrongFocus);
@@ -96,6 +99,9 @@ protected:
             case Qt::Key_R:
                 restartAnimation();
                 break;
+            case Qt::Key_N:
+                regeneratePoints();
+                break;
             case Qt::Key_Home:
                 resetView();
                 break;
@@ -159,6 +165,25 @@ private:
     void restartAnimation() {
         currentFrame_ = 0;
         if (steps_.size() > 1) timer_->start();
+        update();
+    }
+
+    void regeneratePoints() {
+        if (!pointGenerator_) return;
+        const std::vector<Point> newPoints = pointGenerator_();
+        if (newPoints.empty()) return;
+
+        steps_.clear();
+        finalCircle_ = {{0.0, 0.0}, 0.0};
+        smallestEnclosingCircle(newPoints, finalCircle_, &points_, &steps_);
+
+        currentFrame_ = 0;
+        resetView();
+        if (steps_.size() > 1) {
+            timer_->start();
+        } else {
+            timer_->stop();
+        }
         update();
     }
 
@@ -404,7 +429,7 @@ private:
         // Controls along the bottom-left.
         painter.setPen(QColor(130, 135, 150));
         painter.drawText(QPointF(x0, height() - 30.0),
-                         "Space: play/pause  ·  ←/→: step  ·  R: restart");
+                         "Space: play/pause  ·  ←/→: step  ·  R: restart  ·  N: new points");
         painter.drawText(QPointF(x0, height() - 12.0),
                          "drag: pan  ·  scroll: zoom  ·  Home / double-click: reset view");
     }
@@ -412,6 +437,7 @@ private:
     std::vector<Point> points_;
     std::vector<CircleStep> steps_;
     Circle finalCircle_;
+    std::function<std::vector<Point>()> pointGenerator_;
     double centerX_ = 0.0;
     double centerY_ = 0.0;
     double scale_ = 1.0;
