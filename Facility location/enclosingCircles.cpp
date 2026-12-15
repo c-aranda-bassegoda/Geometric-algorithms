@@ -11,6 +11,13 @@ struct Circle {
 	double radius;
 };
 
+// Snapshot of the algorithm state after processing one point.
+struct CircleStep {
+	Circle circle;
+	std::size_t processedCount;
+	bool circleGrew;
+};
+
 bool isPointOutsideCircle(const Point& point, const Circle& circle) {
     const double distance = hypot(point.x - circle.center.x, point.y - circle.center.y);
     // Small tolerance avoids treating boundary points as outside due to rounding.
@@ -129,7 +136,11 @@ void oneKnownPointAlgorithm(const vector<Point>& points, Circle& circle, const P
 
 // Finds the smallest circle that contains all `inputPoints`.
 // Processing the points in random order gives expected linear running time.
-void smallestEnclosingCircle(const vector<Point>& inputPoints, Circle& circle) {
+// If provided, `processingOrder` receives the shuffled order and `steps`
+// receives one snapshot after each processed point (for animation).
+void smallestEnclosingCircle(const vector<Point>& inputPoints, Circle& circle,
+                             vector<Point>* processingOrder = nullptr,
+                             vector<CircleStep>* steps = nullptr) {
     if (inputPoints.empty()) {
         return;
     }
@@ -138,20 +149,32 @@ void smallestEnclosingCircle(const vector<Point>& inputPoints, Circle& circle) {
     random_device randomDevice;
     mt19937 generator(randomDevice());
     shuffle(points.begin(), points.end(), generator);
+    // Save the order of the shuffled points
+    if (processingOrder != nullptr) {
+        *processingOrder = points;
+    }
 
     // Start with a zero-radius circle at the first point and grow it as needed.
     circle.center = points[0];
     circle.radius = 0.0;
+    if (steps != nullptr) {
+        steps->push_back(CircleStep{circle, 1, true});
+    }
 
     vector<Point> processedPoints = {points[0]};
     for (size_t i = 1; i < points.size(); ++i) {
         const Point& p = points[i];
+        bool circleGrew = false;
         if (isPointOutsideCircle(p, circle)) {
             // If the point is outside the current circle, it must be on the
             // boundary of the new circle for the processed prefix.
             oneKnownPointAlgorithm(processedPoints, circle, p);
+            circleGrew = true;
         }
         // Else, the point is inside the circle, and we can continue checking the next point.
         processedPoints.push_back(p);
+        if (steps != nullptr) {
+            steps->push_back(CircleStep{circle, i + 1, circleGrew});
+        }
     }
 }

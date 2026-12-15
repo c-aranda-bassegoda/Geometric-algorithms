@@ -5,26 +5,37 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPen>
+#include <QTimer>
 #include <QWheelEvent>
 #include <QWidget>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
-// Interactive 2D view of the points and the enclosing circle.
-// (Point and Circle are expected to be defined by the including file.)
+// Interactive, animated 2D view of the points and the enclosing circle.
+// (Point, Circle and CircleStep are expected to be defined by the including file.)
 
 class PlaneWidget : public QWidget {
 public:
-    PlaneWidget(const std::vector<Point>& points, const Circle& circle,
+    PlaneWidget(std::vector<Point> pointsInProcessingOrder,
+                std::vector<CircleStep> steps, const Circle& finalCircle,
                 QWidget* parent = nullptr)
-        : QWidget(parent), points_(points), circle_(circle) {
+        : QWidget(parent),
+          points_(std::move(pointsInProcessingOrder)),
+          steps_(std::move(steps)),
+          finalCircle_(finalCircle) {
         setWindowTitle("Smallest enclosing circle");
         setMinimumSize(400, 400);
         setFocusPolicy(Qt::StrongFocus);
         setCursor(Qt::OpenHandCursor);
+
+        timer_ = new QTimer(this);
+        timer_->setInterval(animationIntervalMs);
+        connect(timer_, &QTimer::timeout, this, [this] { advanceFrame(); });
+        timer_->start();
     }
 
 protected:
@@ -72,10 +83,25 @@ protected:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
-        if (event->key() == Qt::Key_R || event->key() == Qt::Key_Home) {
-            resetView();
-        } else {
-            QWidget::keyPressEvent(event);
+        switch (event->key()) {
+            case Qt::Key_Space:
+                togglePlayback();
+                break;
+            case Qt::Key_Left:
+                stepFrame(-1);
+                break;
+            case Qt::Key_Right:
+                stepFrame(1);
+                break;
+            case Qt::Key_R:
+                restartAnimation();
+                break;
+            case Qt::Key_Home:
+                resetView();
+                break;
+            default:
+                QWidget::keyPressEvent(event);
+                break;
         }
     }
 
@@ -84,13 +110,58 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.fillRect(rect(), QColor(250, 250, 252));
 
+        const CircleStep* step =
+            steps_.empty() ? nullptr : &steps_[static_cast<std::size_t>(currentFrame_)];
+        const Circle circle = step != nullptr ? step->circle : finalCircle_;
+        const std::size_t processedCount =
+            step != nullptr ? step->processedCount : points_.size();
+
         drawGrid(painter);
-        drawCircle(painter);
-        drawPoints(painter);
-        drawLegend(painter);
+        drawCircle(painter, circle);
+        drawPoints(painter, processedCount);
+        drawLegend(painter, step);
     }
 
 private:
+    static constexpr int animationIntervalMs = 400;
+
+    void advanceFrame() {
+        if (currentFrame_ + 1 < static_cast<int>(steps_.size())) {
+            ++currentFrame_;
+            update();
+        } else {
+            timer_->stop();
+        }
+    }
+
+    void togglePlayback() {
+        if (steps_.size() < 2) return;
+        if (timer_->isActive()) {
+            timer_->stop();
+        } else {
+            // Restart from the beginning if the animation had finished.
+            if (currentFrame_ + 1 >= static_cast<int>(steps_.size())) {
+                currentFrame_ = 0;
+            }
+            timer_->start();
+        }
+        update();
+    }
+
+    void stepFrame(int delta) {
+        if (steps_.empty()) return;
+        timer_->stop();
+        const int last = static_cast<int>(steps_.size()) - 1;
+        currentFrame_ = std::clamp(currentFrame_ + delta, 0, last);
+        update();
+    }
+
+    void restartAnimation() {
+        currentFrame_ = 0;
+        if (steps_.size() > 1) timer_->start();
+        update();
+    }
+
     double toScreenX(double x) const {
         return width() / 2.0 + (x - centerX_) * scale_;
     }
@@ -127,10 +198,10 @@ private:
             minY = std::min(minY, p.y);
             maxY = std::max(maxY, p.y);
         }
-        minX = std::min(minX, circle_.center.x - circle_.radius);
-        maxX = std::max(maxX, circle_.center.x + circle_.radius);
-        minY = std::min(minY, circle_.center.y - circle_.radius);
-        maxY = std::max(maxY, circle_.center.y + circle_.radius);
+        minX = std::min(minX, finalCircle_.center.x - finalCircle_.radius);
+        maxX = std::max(maxX, finalCircle_.center.x + finalCircle_.radius);
+        minY = std::min(minY, finalCircle_.center.y - finalCircle_.radius);
+        maxY = std::max(maxY, finalCircle_.center.y + finalCircle_.radius);
         if (!std::isfinite(minX)) {
             minX = minY = -10.0;
             maxX = maxY = 10.0;
@@ -231,9 +302,9 @@ private:
         }
     }
 
-    void drawCircle(QPainter& painter) {
-        const QPointF center(toScreenX(circle_.center.x), toScreenY(circle_.center.y));
-        const double radius = circle_.radius * scale_;
+    void drawCircle(QPainter& painter, const Circle& circle) {
+        const QPointF center(toScreenX(circle.center.x), toScreenY(circle.center.y));
+        const double radius = circle.radius * scale_;
 
         painter.setBrush(Qt::NoBrush);
         painter.setPen(QPen(QColor(37, 99, 235), 2.2));
@@ -245,46 +316,108 @@ private:
         painter.drawEllipse(center, 3.5, 3.5);
     }
 
-    void drawPoints(QPainter& painter) {
+    void drawPoints(QPainter& painter, std::size_t processedCount) {
+        // Pending points (not yet processed by the algorithm).
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(195, 199, 210));
+        for (std::size_t i = processedCount; i < points_.size(); ++i) {
+            painter.drawEllipse(
+                QPointF(toScreenX(points_[i].x), toScreenY(points_[i].y)), 3.5, 3.5);
+        }
+
+        // Processed points.
         painter.setPen(QPen(QColor(255, 255, 255), 1.2));
         painter.setBrush(QColor(220, 38, 38));
-        for (const Point& p : points_) {
-            painter.drawEllipse(QPointF(toScreenX(p.x), toScreenY(p.y)), 4.5, 4.5);
+        for (std::size_t i = 0; i < processedCount && i < points_.size(); ++i) {
+            painter.drawEllipse(
+                QPointF(toScreenX(points_[i].x), toScreenY(points_[i].y)), 4.5, 4.5);
+        }
+
+        // Highlight the point currently being handled.
+        if (processedCount > 0 && processedCount <= points_.size()) {
+            const Point& p = points_[processedCount - 1];
+            const QPointF center(toScreenX(p.x), toScreenY(p.y));
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor(245, 158, 11), 2.2));
+            painter.drawEllipse(center, 9.0, 9.0);
         }
     }
 
-    void drawLegend(QPainter& painter) {
+    void drawLegend(QPainter& painter, const CircleStep* step) {
         QFont font = painter.font();
         font.setPointSizeF(9.5);
         painter.setFont(font);
 
-        const double x = 12.0;
+        const double x0 = 12.0;
         double y = 22.0;
+
+        // Symbol legend along the top-left.
+        double x = x0;
+        auto label = [&](const QString& text) {
+            painter.setPen(QColor(70, 75, 90));
+            painter.drawText(QPointF(x, y), text);
+            x += painter.fontMetrics().horizontalAdvance(text) + 16.0;
+        };
 
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(220, 38, 38));
         painter.drawEllipse(QPointF(x + 4.0, y - 3.5), 4.0, 4.0);
-        painter.setPen(QColor(70, 75, 90));
-        painter.drawText(QPointF(x + 14.0, y), "points");
+        x += 14.0;
+        label("processed");
 
-        y += 19.0;
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(195, 199, 210));
+        painter.drawEllipse(QPointF(x + 4.0, y - 3.5), 3.5, 3.5);
+        x += 14.0;
+        label("pending");
+
+        painter.setPen(QPen(QColor(245, 158, 11), 2.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(QPointF(x + 4.0, y - 3.5), 5.0, 5.0);
+        x += 14.0;
+        label("current");
+
         painter.setPen(QPen(QColor(37, 99, 235), 2.0));
         painter.setBrush(Qt::NoBrush);
         painter.drawEllipse(QPointF(x + 4.0, y - 3.5), 5.0, 5.0);
-        painter.setPen(QColor(70, 75, 90));
-        painter.drawText(QPointF(x + 14.0, y), "smallest enclosing circle");
+        x += 14.0;
+        label("circle");
 
-        y += 19.0;
+        // Algorithm status line.
+        y += 21.0;
+        QString status;
+        if (step == nullptr) {
+            status = "no points";
+        } else if (currentFrame_ == 0) {
+            status = QString("Step 1 / %1 — initial circle at first point")
+                         .arg(static_cast<int>(steps_.size()));
+        } else {
+            status = QString("Step %1 / %2 — %3")
+                         .arg(currentFrame_ + 1)
+                         .arg(static_cast<int>(steps_.size()))
+                         .arg(step->circleGrew ? "point outside, circle updated"
+                                               : "point inside, circle unchanged");
+        }
+        painter.setPen(QColor(70, 75, 90));
+        painter.drawText(QPointF(x0, y), status);
+
+        // Controls along the bottom-left.
         painter.setPen(QColor(130, 135, 150));
-        painter.drawText(QPointF(x, y), "drag: pan  ·  scroll: zoom  ·  R / double-click: reset");
+        painter.drawText(QPointF(x0, height() - 30.0),
+                         "Space: play/pause  ·  ←/→: step  ·  R: restart");
+        painter.drawText(QPointF(x0, height() - 12.0),
+                         "drag: pan  ·  scroll: zoom  ·  Home / double-click: reset view");
     }
 
     std::vector<Point> points_;
-    Circle circle_;
+    std::vector<CircleStep> steps_;
+    Circle finalCircle_;
     double centerX_ = 0.0;
     double centerY_ = 0.0;
     double scale_ = 1.0;
     bool fitted_ = false;
     bool dragging_ = false;
     QPointF lastMousePos_;
+    QTimer* timer_ = nullptr;
+    int currentFrame_ = 0;
 };
