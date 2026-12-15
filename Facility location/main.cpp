@@ -14,13 +14,6 @@ int main(int argc, char** argv) {
 	Circle circle = {{0.0, 0.0}, 0.0};
 	smallestEnclosingCircle(std::vector<Point>(points.begin(), points.end()), circle);
 
-	const bool useAscii = false;
-	if (useAscii) {
-		displayPointsOnPlane(points, minCoordinate, maxCoordinate);
-		displayCircleOnPlane(circle.center, circle.radius, minCoordinate, maxCoordinate);
-		return 0;
-	}
-
 	QApplication app(argc, argv);
 	PlaneWidget widget(std::vector<Point>(points.begin(), points.end()), circle);
 	widget.resize(800, 800);
