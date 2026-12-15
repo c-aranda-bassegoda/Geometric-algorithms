@@ -127,11 +127,17 @@ void oneKnownPointAlgorithm(const vector<Point>& points, Circle& circle, const P
     }
 }
 
-// Finds the smallest circle that contains all `points`.
-void smallestEnclosingCircle(const vector<Point>& points, Circle& circle) {
-    if (points.empty()) {
+// Finds the smallest circle that contains all `inputPoints`.
+// Processing the points in random order gives expected linear running time.
+void smallestEnclosingCircle(const vector<Point>& inputPoints, Circle& circle) {
+    if (inputPoints.empty()) {
         return;
     }
+
+    vector<Point> points = inputPoints;
+    random_device randomDevice;
+    mt19937 generator(randomDevice());
+    shuffle(points.begin(), points.end(), generator);
 
     // Start with a zero-radius circle at the first point and grow it as needed.
     circle.center = points[0];
