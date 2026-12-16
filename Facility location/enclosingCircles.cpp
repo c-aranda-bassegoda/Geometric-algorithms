@@ -25,8 +25,8 @@ bool isPointOutsideCircle(const Point& point, const Circle& circle) {
 }
 
 
-// Finds the smallest circle that contains all `points` and has both
-// `knownPoint1` and `knownPoint2` on its boundary.
+// Finds the smallest circle that contains the first `count` points of `points`
+// and has both `knownPoint1` and `knownPoint2` on its boundary.
 //
 // Any such circle has its center on the perpendicular bisector of the segment
 // joining the two known points:
@@ -42,7 +42,7 @@ bool isPointOutsideCircle(const Point& point, const Circle& circle) {
 // This gives a lower bound on t when across > 0 and an upper bound on t when
 // across < 0 (points with across == 0 do not constrain t). 
 // The smallest radius corresponds to the feasible t with the smallest absolute value.
-void twoKnownPointsAlgorithm(const vector<Point>& points, Circle& circle, const Point& knownPoint1, const Point& knownPoint2) {
+void twoKnownPointsAlgorithm(const vector<Point>& points, size_t count, Circle& circle, const Point& knownPoint1, const Point& knownPoint2) {
     // Midpoint of the two known boundary points.
     const double midX = (knownPoint1.x + knownPoint2.x) / 2.0;
     const double midY = (knownPoint1.y + knownPoint2.y) / 2.0;
@@ -68,7 +68,8 @@ void twoKnownPointsAlgorithm(const vector<Point>& points, Circle& circle, const 
     double lowerBound = -numeric_limits<double>::infinity();
     double upperBound = numeric_limits<double>::infinity();
 
-    for (const Point& point : points) {
+    for (size_t i = 0; i < count; ++i) {
+        const Point& point = points[i];
         // Express the point relative to the midpoint in the (direction, normal)
         // coordinate system.
         const double relX = point.x - midX;
@@ -108,9 +109,10 @@ void twoKnownPointsAlgorithm(const vector<Point>& points, Circle& circle, const 
     circle.radius = hypot(halfLength, offset);
 }
 
-// Finds the smallest circle that contains all `points` and has `knownPoint` on its boundary.
-void oneKnownPointAlgorithm(const vector<Point>& points, Circle& circle, const Point& knownPoint) {
-	if (points.empty()) {
+// Finds the smallest circle that contains the first `count` points of `points`
+// and has `knownPoint` on its boundary.
+void oneKnownPointAlgorithm(const vector<Point>& points, size_t count, Circle& circle, const Point& knownPoint) {
+	if (count == 0) {
 		return;
 	}
 
@@ -121,16 +123,14 @@ void oneKnownPointAlgorithm(const vector<Point>& points, Circle& circle, const P
 	circle.radius = hypot(point.x - knownPoint.x, point.y - knownPoint.y) / 2.0;
 
     // Only points processed so far may constrain the next two-point circle.
-    vector<Point> processedPoints = {point};
-    for (size_t i = 1; i < points.size(); ++i) {
+    for (size_t i = 1; i < count; ++i) {
         const Point& p = points[i];
         if (isPointOutsideCircle(p, circle)) {
             // p must be on the boundary of the new circle; use the two known
             // points algorithm restricted to the prefix processed so far.
-            twoKnownPointsAlgorithm(processedPoints, circle, knownPoint, p);
+            twoKnownPointsAlgorithm(points, i, circle, knownPoint, p);
         }
         // Else, the point is inside the circle, and we can continue checking the next point.
-        processedPoints.push_back(p);
     }
 }
 
@@ -161,18 +161,16 @@ void smallestEnclosingCircle(const vector<Point>& inputPoints, Circle& circle,
         steps->push_back(CircleStep{circle, 1, true});
     }
 
-    vector<Point> processedPoints = {points[0]};
     for (size_t i = 1; i < points.size(); ++i) {
         const Point& p = points[i];
         bool circleGrew = false;
         if (isPointOutsideCircle(p, circle)) {
             // If the point is outside the current circle, it must be on the
             // boundary of the new circle for the processed prefix.
-            oneKnownPointAlgorithm(processedPoints, circle, p);
+            oneKnownPointAlgorithm(points, i, circle, p);
             circleGrew = true;
         }
         // Else, the point is inside the circle, and we can continue checking the next point.
-        processedPoints.push_back(p);
         if (steps != nullptr) {
             steps->push_back(CircleStep{circle, i + 1, circleGrew});
         }
